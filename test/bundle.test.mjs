@@ -5,16 +5,17 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { AgentRegistry } from '@deepseek-ai/dsh-agent'
-import { SessionStore } from '@deepseek-ai/dsh-session'
+import { SessionStore } from '@deepseek-ai/dsh-session-store'
+import { PersistedSessionDataService } from '@deepseek-ai/dsh-session-data-persisted'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import * as Plugin from '../lib/index.js'
 
 const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 const patchFile = new URL('../cordis.patch.yml', import.meta.url).pathname
 
-test('package declares an installable ungated bundle with a browser build', async () => {
+test('package declares an installable RC2 bundle with a browser build', async () => {
   assert.equal(packageJson.dsh.bundle.patch, './cordis.patch.yml')
-  assert.equal(packageJson.engines.dsh, '*', 'never gate on the dsh version')
+  assert.equal(packageJson.engines.dsh, '>=0.4.0-rc.2')
   assert.equal(packageJson.exports['./client'], './lib/client.js')
   assert.ok(packageJson.files.includes('lib') && packageJson.files.includes('cordis.patch.yml'))
   const client = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
@@ -34,7 +35,7 @@ test('the bundle row loads beside native services and applies edits without a re
   assert.deepEqual(rows.map(row => [row.id, row.name]), [['auto-retry', '@forever-lwy/dsh-auto-retry']])
   const ctx = new Context()
   try {
-    for (const service of [SessionStore, AgentRegistry, SessionProjectionRegistry]) await ctx.plugin(service)
+    for (const service of [PersistedSessionDataService, SessionStore, AgentRegistry, SessionProjectionRegistry]) await ctx.plugin(service)
     const loader = new Loader(ctx, { baseUrl: new URL('../package.json', import.meta.url).href })
     await new Promise(resolve => setImmediate(resolve))
     const originalImport = loader.import.bind(loader)

@@ -1,8 +1,8 @@
 /**
  * Retry failed model requests in place.
  *
- * The agent loop hands every failed request attempt to the
- * `agent/request-error` waterfall before it ends the turn. Answering
+ * The agent loop hands every completed request attempt to the
+ * `agent/request-finish` waterfall before it ends the turn. Answering
  * `{ kind: 'retry' }` reruns the same step on the same durable history: every
  * earlier step, tool call and tool result stays as it is, and no extra user
  * message is written. The failed attempt's partial output is never committed.
@@ -18,8 +18,8 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import { isAgentLoopRequest, type GenerateOptions, type LlmFailure, type ResolvedRetryPolicy, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { RequestFinishAction, RequestFinishPayload } from '@deepseek-ai/dsh-agent'
+import { isAgentLoopRequest, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-llm-retry/types'
 import z from '@deepseek-ai/schemastery'
@@ -62,17 +62,6 @@ interface RetryChain {
 
 const chainSchema = zod.object({ retry: zod.number().int().nonnegative(), retryId: zod.string() })
 const EMPTY_CHAIN: RetryChain = Object.freeze({ retry: 0, retryId: '' })
-
-interface RequestErrorPayload {
-  agent: Agent
-  turn: number
-  step: number
-  provider: string
-  failure: LlmFailure
-  retryPolicy?: ResolvedRetryPolicy
-  signal: AbortSignal
-}
-type RequestErrorAction = { kind: 'retry' } | undefined
 
 export interface Internals {
   random?: () => number
@@ -128,8 +117,10 @@ export function apply(ctx: Context, config: Record<string, unknown> = {}, intern
     return tracked
   }
 
-  async function recover(payload: RequestErrorPayload, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction> {
-    const { agent, turn, step, provider, failure, signal } = payload
+  async function recover(payload: RequestFinishPayload, next: () => Promise<RequestFinishAction>): Promise<RequestFinishAction> {
+    const { agent, turn, step, config: { provider }, reason, signal } = payload
+    if (reason.kind !== 'error' || signal.aborted) return next()
+    const { failure } = reason
     const settings = readSettings(config)
     if (!settings.enabled) return next()
     if (settings.providers.length > 0 && !settings.providers.includes(provider)) return next()
@@ -175,10 +166,10 @@ export function apply(ctx: Context, config: Record<string, unknown> = {}, intern
 
   // Prepended so matched failures are handled before the built-in executor;
   // everything else passes through to the rest of the recovery chain.
-  const dispose = ctx.on('agent/request-error', (payload, next) => {
+  const dispose = ctx.on('agent/request-finish', (payload, next) => {
     if (lifetime.signal.aborted) return next()
-    return track(recover(payload as RequestErrorPayload, next as () => Promise<RequestErrorAction>))
-  }, true)
+    return track(recover(payload, next))
+  }, { prepend: true })
 
   // Wraps every provider's stream. Only agent-loop requests are touched:
   // titles, summaries and other internal calls keep their plain errors.
@@ -190,7 +181,7 @@ export function apply(ctx: Context, config: Record<string, unknown> = {}, intern
     return salvagePartial(next(), failure => {
       ctx.logger.info('auto-retry: %s failed after answer text (%s); keeping the partial reply', options.provider, failure.code)
     })
-  }, true)
+  }, { prepend: true })
 
   ctx.effect(() => async () => {
     disposeSalvage()

@@ -6,11 +6,13 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { AgentRegistry } from '@deepseek-ai/dsh-agent'
 import { AgentLoop } from '@deepseek-ai/dsh-agent-loop'
-import { SessionStore, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionStore } from '@deepseek-ai/dsh-session-store'
+import { PersistedSessionDataService } from '@deepseek-ai/dsh-session-data-persisted'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { ToolRuntime, defineTool } from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { LlmRuntime, LlmAdapter, LlmError, createUserMessage } from '@deepseek-ai/dsh-llm'
 import * as BuiltinRetry from '@deepseek-ai/dsh-llm-retry'
 import * as Plugin from '../lib/index.js'
@@ -70,10 +72,10 @@ const auth = { fail: { message: 'HTTP 401 unauthorized', code: 'AUTH', status: 4
 
 async function harness({ script, config = {}, builtin = false, retryPolicy } = {}) {
   const ctx = new Context()
-  for (const service of [SessionStore, AgentRegistry, SessionProjectionRegistry, LlmRuntime]) await ctx.plugin(service)
+  for (const service of [PersistedSessionDataService, SessionStore, AgentRegistry, SessionProjectionRegistry, LlmRuntime]) await ctx.plugin(service)
   await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false, includeRuntimeContext: false })
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentLoop, {})
   const adapter = new ScriptedAdapter(script, retryPolicy)
   ctx.llm.registerAdapter([PROVIDER], adapter)
